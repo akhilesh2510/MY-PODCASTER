@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: briefly
+    runtime: docker
+    envVars:
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: LLM_MODEL
+        value: gpt-4o-mini
