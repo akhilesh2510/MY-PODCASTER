@@ -24,6 +24,7 @@ from youtube_transcript_api import (
     NoTranscriptFound, TranscriptsDisabled, VideoUnavailable, VideoUnplayable,
     RequestBlocked, CouldNotRetrieveTranscript,
 )
+from app.transcript_provider import ProviderError, fetch_segments
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +52,7 @@ model_settings = {
     "model": setting("LLM_MODEL", "gpt-4o-mini"),
     "base_url": setting("OPENAI_BASE_URL"),
 }
+supadata_key = setting("SUPADATA_API_KEY")
 
 
 class CaptionSession(requests.Session):
@@ -121,7 +123,7 @@ class CaptionError(ValueError):
         self.code = code
 
 
-def get_transcript(video_id: str, pasted: str | None = None) -> list[str]:
+def get_transcript(video_id: str, pasted: str | None = None, on_wait=None) -> list[str]:
     duration = None
     if pasted and pasted.strip():
         lines = pasted.strip().splitlines()
@@ -130,6 +132,32 @@ def get_transcript(video_id: str, pasted: str | None = None) -> list[str]:
             cached = transcript_cache.get(video_id)
             if cached and time.time() - cached[0] < 3600:
                 return cached[1]
+        if supadata_key:
+            try:
+                segments = fetch_segments(video_id, supadata_key, on_wait)
+            except ProviderError as exc:
+                logger.warning("Supadata caption retrieval failed (%s)", exc.code)
+                raise CaptionError(exc.code, str(exc)) from exc
+            lines = []
+            for segment in segments:
+                if not isinstance(segment, dict) or not isinstance(segment.get("text"), str):
+                    continue
+                text = segment["text"].strip().replace("\n", " ")
+                if not text:
+                    continue
+                offset, length = segment.get("offset"), segment.get("duration")
+                if isinstance(offset, (int, float)) and math.isfinite(offset) and offset >= 0:
+                    lines.append(f"[{timestamp(offset / 1000)}] {text}")
+                    if isinstance(length, (int, float)) and math.isfinite(length) and length >= 0:
+                        duration = max(duration or 0, int((offset + length) / 1000))
+                else:
+                    lines.append(text)
+            if not lines:
+                raise CaptionError("no_captions", "No caption text is available for this video. Paste a transcript to continue.")
+            if sum(map(len, lines)) > 2_000_000:
+                raise ValueError("The transcript exceeds the 2 million character limit.")
+            remember_transcript(video_id, lines, duration)
+            return lines
         try:
             with CaptionSession() as session:
                 tracks = YouTubeTranscriptApi(http_client=session).list(video_id)
@@ -180,7 +208,8 @@ def run_job(job_id: str, video_id: str, pasted: str | None, style: str, settings
     try:
         update(job_id, status="fetching", progress=8, message="Reading video captions")
         try:
-            lines = get_transcript(video_id, pasted)
+            lines = get_transcript(video_id, pasted, lambda: update(
+                job_id, progress=10, message="Waiting for Supadata to prepare captions"))
         except ValueError as exc:
             update(job_id, status="error", message=str(exc),
                    error_code=exc.code if isinstance(exc, CaptionError) else "invalid_transcript")

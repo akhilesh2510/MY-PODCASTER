@@ -74,6 +74,10 @@ The app currently assumes a single user. A public deployment can allow visitors 
 
 ### Caption retrieval in production
 
+For hosted deployments, create a key in the [Supadata dashboard](https://dash.supadata.ai/) and add `SUPADATA_API_KEY` under your Render web service's **Environment** settings. Save and redeploy. Keep `OPENAI_API_KEY` configured separately for summaries. For local use, put the same variable in the project’s `.env` and restart the server. Never commit the key.
+
+When configured, Briefly requests existing timestamped captions from Supadata using `mode=native` and polls long-video jobs for up to 20 minutes. This avoids automatically ordering AI transcription. Videos without available captions can still use the pasted-transcript fallback. Without the key, Briefly uses the local YouTube caption library.
+
 YouTube may refuse requests from cloud hosts, and some videos have no accessible captions. Briefly reports these cases separately and opens the transcript field when retrieval fails. Paste a transcript you have permission to use to generate a brief without caption retrieval.
 
 For server diagnostics, check the Render service logs for `Caption retrieval blocked`, `Caption service request failed`, or `Unexpected caption retrieval failure`. The exception class identifies the category. The OpenAI key is used for summarization and does not provide YouTube captions. The official YouTube captions download API requires permission to edit the video's captions.

@@ -203,7 +203,7 @@ function App() {
         const update = await api<Job>('/api/summaries/' + id)
         setJob(update)
         if (update.status === 'error') {
-          if (update.error_code && ['blocked', 'no_captions', 'video_unavailable', 'caption_service', 'caption_error'].includes(update.error_code)) setPaste(true)
+          if (update.error_code && (update.error_code.startsWith('provider_') || ['blocked', 'no_captions', 'video_unavailable', 'caption_service', 'caption_error'].includes(update.error_code))) setPaste(true)
           throw new Error(update.message)
         }
         if (update.status === 'done' && update.result) {
