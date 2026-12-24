@@ -14,7 +14,7 @@ import './styles.css'
 type Config = { configured: boolean; model: string; base_url: string }
 type Style = 'balanced' | 'detailed' | 'concise'
 type Brief = { id: string; video_id: string; title: string; result: string; originalResult?: string; style: Style; sections?: number; duration?: number; created: number }
-type Job = { status: string; progress: number; message: string; video_id: string; result?: string; sections?: number; duration?: number; created: number }
+type Job = { status: string; progress: number; message: string; video_id: string; result?: string; sections?: number; duration?: number; created: number; error_code?: string }
 type View = 'workspace' | 'library' | 'brief'
 type Connection = 'loading' | 'online' | 'offline'
 const HISTORY_KEY = 'briefly-history-v2'
@@ -202,7 +202,10 @@ function App() {
       while (true) {
         const update = await api<Job>('/api/summaries/' + id)
         setJob(update)
-        if (update.status === 'error') throw new Error(update.message)
+        if (update.status === 'error') {
+          if (update.error_code && ['blocked', 'no_captions', 'video_unavailable', 'caption_service', 'caption_error'].includes(update.error_code)) setPaste(true)
+          throw new Error(update.message)
+        }
         if (update.status === 'done' && update.result) {
           const title = update.result.match(/^#{1,3}\s+(.+)$/m)?.[1] || 'Video ' + update.video_id
           const brief: Brief = { id, video_id: update.video_id, title, result: update.result, style,
@@ -290,7 +293,7 @@ function App() {
                   </select><ChevronDown size={14}/></div>
                   <button type="button" className="paste-toggle" onClick={() => setPaste(!paste)} aria-expanded={paste}>{paste ? 'Hide transcript' : 'Paste transcript'}</button>
                 </div>
-                {paste && <textarea className="transcript-field" value={transcript} onChange={e => setTranscript(e.target.value)} placeholder="Paste the full transcript here" rows={4}/>}
+                {paste && <textarea aria-label="Video transcript" className="transcript-field" value={transcript} onChange={e => setTranscript(e.target.value)} placeholder="Paste the full transcript here" rows={4}/>}
               </form>
             </div>
           </section>

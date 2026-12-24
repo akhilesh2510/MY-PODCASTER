@@ -71,3 +71,9 @@ The included `Dockerfile` builds the React frontend and runs it with the FastAPI
 4. Review the service plan and deploy. Open the service URL Render provides.
 
 The app currently assumes a single user. A public deployment can allow visitors to initiate model requests at your expense. Consider who should have access before publishing. Jobs are held in memory and reset on restart. Browser history stays in each browser.
+
+### Caption retrieval in production
+
+YouTube may refuse requests from cloud hosts, and some videos have no accessible captions. Briefly reports these cases separately and opens the transcript field when retrieval fails. Paste a transcript you have permission to use to generate a brief without caption retrieval.
+
+For server diagnostics, check the Render service logs for `Caption retrieval blocked`, `Caption service request failed`, or `Unexpected caption retrieval failure`. The exception class identifies the category. The OpenAI key is used for summarization and does not provide YouTube captions. The official YouTube captions download API requires permission to edit the video's captions.

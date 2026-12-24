@@ -5,6 +5,7 @@ import time
 import uuid
 import json
 import math
+import logging
 from typing import Literal
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -19,7 +20,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, SecretStr
 import requests
 from youtube_transcript_api import YouTubeTranscriptApi
-from youtube_transcript_api import NoTranscriptFound
+from youtube_transcript_api import (
+    NoTranscriptFound, TranscriptsDisabled, VideoUnavailable, VideoUnplayable,
+    RequestBlocked, CouldNotRetrieveTranscript,
+)
+
+logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parent
 ENV_FILE = ROOT.parent / ".env"
@@ -109,6 +115,12 @@ def remember_transcript(video_id: str, lines: list[str], duration: int | None):
             del transcript_cache[oldest]
 
 
+class CaptionError(ValueError):
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
 def get_transcript(video_id: str, pasted: str | None = None) -> list[str]:
     duration = None
     if pasted and pasted.strip():
@@ -124,15 +136,33 @@ def get_transcript(video_id: str, pasted: str | None = None) -> list[str]:
                 try:
                     track = tracks.find_transcript(["en", "en-US", "en-GB"])
                 except NoTranscriptFound:
-                    track = next(iter(tracks))
+                    track = next(iter(tracks), None)
+                if track is None:
+                    raise CaptionError("no_captions", "This video has no available caption tracks. Paste a transcript to continue.")
                 captions = track.fetch()
             lines = [f"[{timestamp(s.start)}] {s.text.replace(chr(10), ' ')}" for s in captions if s.text.strip()]
             duration = int(captions[-1].start + captions[-1].duration) if captions else None
+        except CaptionError:
+            raise
+        except RequestBlocked as exc:
+            logger.warning("Caption retrieval blocked (%s)", type(exc).__name__)
+            raise CaptionError("blocked", "YouTube refused the caption request from this server. Paste a transcript to continue, or try again later.") from exc
+        except (TranscriptsDisabled, NoTranscriptFound) as exc:
+            raise CaptionError("no_captions", "Captions are unavailable for this video. Paste a transcript to continue.") from exc
+        except (VideoUnavailable, VideoUnplayable) as exc:
+            raise CaptionError("video_unavailable", "This video could not be accessed. Check that it is publicly available, or paste a transcript.") from exc
+        except (CouldNotRetrieveTranscript, requests.RequestException) as exc:
+            logger.warning("Caption service request failed (%s)", type(exc).__name__)
+            raise CaptionError("caption_service", "The caption service could not be reached or returned an unexpected response. Try again later or paste a transcript.") from exc
         except Exception as exc:
-            raise ValueError("Couldn't retrieve captions. Paste a transcript in the workspace and try again.") from exc
+            logger.error("Unexpected caption retrieval failure (%s)", type(exc).__name__)
+            raise CaptionError("caption_error", "Caption retrieval failed unexpectedly. Try again later or paste a transcript.") from exc
+        if not lines:
+            raise CaptionError("no_captions", "The caption track was empty. Paste a transcript to continue.")
     if not lines or sum(map(len, lines)) > 2_000_000:
         raise ValueError("The transcript is empty or exceeds the 2 million character limit.")
-    remember_transcript(video_id, lines, duration)
+    if not pasted or not pasted.strip():
+        remember_transcript(video_id, lines, duration)
     return lines
 
 
@@ -152,10 +182,11 @@ def run_job(job_id: str, video_id: str, pasted: str | None, style: str, settings
         try:
             lines = get_transcript(video_id, pasted)
         except ValueError as exc:
-            update(job_id, status="error", message=str(exc))
+            update(job_id, status="error", message=str(exc),
+                   error_code=exc.code if isinstance(exc, CaptionError) else "invalid_transcript")
             return
         with lock:
-            duration = transcript_cache[video_id][2] if video_id in transcript_cache else None
+            duration = transcript_cache[video_id][2] if not (pasted and pasted.strip()) and video_id in transcript_cache else None
         chunks = make_chunks(lines)
         if not chunks:
             update(job_id, status="error", message="The transcript is empty.")
